@@ -1,6 +1,7 @@
 name: ci
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'apps/**'
@@ -127,7 +128,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
-      - run: pnpm --filter @cangze/e2e exec playwright install ${{ runner.environment == 'self-hosted' && '' || '--with-deps' }} chromium
+      - run: pnpm --filter @cangze/e2e exec playwright install ${{ runner.environment != 'self-hosted' && '--with-deps' || '' }} chromium
       - run: pnpm --filter @cangze/e2e test
         env:
           CI: 'true'

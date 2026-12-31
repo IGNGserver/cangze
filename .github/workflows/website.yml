@@ -64,7 +64,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('website/pnpm-lock.yaml') }}
 
       - name: Install Chromium
-        run: pnpm exec playwright install ${{ runner.environment == 'self-hosted' && '' || '--with-deps' }} chromium
+        run: pnpm exec playwright install ${{ runner.environment != 'self-hosted' && '--with-deps' || '' }} chromium
 
       - name: End-to-end, SEO & WebGL verification
         run: pnpm run verify
