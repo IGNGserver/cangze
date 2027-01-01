@@ -150,7 +150,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: start Home Assistant
         run: |
-          docker run -d --name homeassistant -p 8123:8123 -e TZ=Europe/Berlin \
+          docker run -d --cidfile "$RUNNER_TEMP/ha.cid" -p 127.0.0.1::8123 -e TZ=Europe/Berlin \
             ghcr.io/home-assistant/home-assistant:stable
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -159,14 +159,25 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: onboard Home Assistant
-        run: node scripts/ha-onboard.mjs http://127.0.0.1:8123 >> "$GITHUB_ENV"
+        run: |
+          address=$(docker port "$(cat "$RUNNER_TEMP/ha.cid")" 8123/tcp)
+          node scripts/ha-onboard.mjs "http://$address" >> "$GITHUB_ENV"
       - name: integration tests
         run: |
-          docker exec homeassistant python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
+          docker exec "$(cat "$RUNNER_TEMP/ha.cid")" python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
           CANGZE_REAL_HA_REQUIRED=1 pnpm vitest run --project server apps/server/test/real-ha.test.ts
       - name: Home Assistant log
         if: failure()
-        run: docker logs homeassistant 2>&1 | tail -200
+        run: |
+          if [ -s "$RUNNER_TEMP/ha.cid" ]; then
+            docker logs "$(cat "$RUNNER_TEMP/ha.cid")" 2>&1 | tail -200
+          fi
+      - name: remove test Home Assistant
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/ha.cid" ]; then
+            docker rm -fv "$(cat "$RUNNER_TEMP/ha.cid")"
+          fi
 
   image:
     name: image (build · compose · smoke)
@@ -189,20 +200,26 @@ jobs:
           cache-to: type=gha,mode=max
       - name: smoke test
         run: |
-          docker run -d --name cangze -p 38417:38417 \
+          docker run -d --cidfile "$RUNNER_TEMP/cangze.cid" -p 127.0.0.1::38417 \
             --read-only --cap-drop ALL --security-opt no-new-privileges:true \
             --tmpfs /tmp:size=64m,noexec,nosuid cangze:ci
+          address=$(docker port "$(cat "$RUNNER_TEMP/cangze.cid")" 38417/tcp)
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:38417/health/ready >/dev/null; then break; fi
+            if curl -fsS "http://$address/health/ready" >/dev/null; then break; fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:38417/health/ready
-          curl -fsS http://127.0.0.1:38417/api/v1/system/info | tee info.json
+          curl -fsS "http://$address/health/ready"
+          curl -fsS "http://$address/api/v1/system/info" | tee info.json
           grep -q '"name":"cangze"' info.json
-          curl -fsS http://127.0.0.1:38417/ | grep -q '<div id="root">'
-      - name: container logs
+          curl -fsS "http://$address/" | grep -q '<div id="root">'
+      - name: log and remove smoke test container
         if: always()
-        run: docker logs cangze || true
+        run: |
+          if [ -s "$RUNNER_TEMP/cangze.cid" ]; then
+            id=$(cat "$RUNNER_TEMP/cangze.cid")
+            docker logs "$id" || true
+            docker rm -fv "$id"
+          fi
 
   ci:
     name: ci (required aggregate)
